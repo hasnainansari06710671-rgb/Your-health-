@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#000000">
+    <title>BioSync: Stress & Heart Monitor</title>
+    <style>
+        :root {
+            --bg-color: #050505;
+            --glass-bg: rgba(255, 255, 255, 0.05);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --neon-blue: #00f3ff;
+            --neon-green: #00ff9d;
+            --neon-red: #ff2a6d;
+            --neon-purple: #bd00ff;
+            --text-main: #ffffff;
+            --text-muted: #888888;
+            --font-main: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            --ease-out: cubic-bezier(0.215, 0.61, 0.355, 1);
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            background-image: radial-gradient(circle at 50% 10%, #1a1a1a 0%, #000000 100%);
+            color: var(--text-main);
+            font-family: var(--font-main);
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* --- UTILITIES --- */
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px;
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+        }
+
+        .neon-text {
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+        }
+
+        .glow-blue { box-shadow: 0 0 15px var(--neon-blue); }
+        .glow-red { box-shadow: 0 0 15px var(--neon-red); }
+        .text-blue { color: var(--neon-blue); text-shadow: 0 0 8px var(--neon-blue); }
+        .text-red { color: var(--neon-red); text-shadow: 0 0 8px var(--neon-red); }
+        .text-green { color: var(--neon-green); text-shadow: 0 0 8px var(--neon-green); }
+
+        /* --- LAYOUT --- */
+        #app-container {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+
+        .view-section {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            padding: 20px;
+            padding-bottom: 90px; /* Space for nav */
+            opacity: 0;
+            transform: scale(0.95);
+            pointer-events: none;
+            transition: opacity 0.4s var(--ease-out), transform 0.4s var(--ease-out);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow-y: auto;
+        }
+
+        .view-section.active {
+            opacity: 1;
+            transform: scale(1);
+            pointer-events: all;
+            z-index: 10;
+        }
+
+        /* --- NAVIGATION --- */
+        .nav-bar {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            right: 20px;
+            height: 65px;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .nav-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: var(--text-muted);
+            font-size: 10px;
+            transition: all 0.3s;
+            cursor: pointer;
+        }
+
+        .nav-item svg {
+            width: 24px;
+            height: 24px;
+            margin-bottom: 4px;
+            fill: currentColor;
+        }
+
+        .nav-item.active {
+            color: var(--neon-blue);
+            transform: translateY(-2px);
+        }
+
+        .nav-item.active svg {
+            filter: drop-shadow(0 0 5px var(--neon-blue));
+        }
+
+        /* --- DASHBOARD (STRESS) --- */
+        .gauge-container {
+            position: relative;
+            width: 260px;
+            height: 260px;
+            margin: 20px auto;
+        }
+
+        svg.gauge-circle {
+            transform: rotate(-90deg);
+            width: 100%;
+            height: 100%;
+        }
+
+        circle {
+            fill: none;
+            stroke-width: 15;
+            stroke-linecap: round;
+        }
+
+        .circle-bg { stroke: rgba(255,255,255,0.1); }
+        .circle-progress { 
+            stroke: var(--neon-blue); 
+            stroke-dasharray: 630; 
+            stroke-dashoffset: 630;
+            transition: stroke-dashoffset 0.5s ease-out, stroke 0.5s;
+        }
+
+        .gauge-center {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+        }
+
+        .stress-value { font-size: 42px; font-weight: 700; }
+        .stress-label { font-size: 14px; text-transform: uppercase; letter-spacing: 2px; color: var(--text-muted); }
+
+        canvas#waveCanvas {
+            width: 100%;
+            height: 100px;
+            background: rgba(0,0,0,0.2);
+            border-radius: 12px;
+            margin-top: 20px;
+        }
+
+        .status-pill {
+            padding: 8px 16px;
+            border-radius: 20px;
+            background: rgba(255,255,255,0.1);
+            font-size: 12px;
+            margin-top: 10px;
+            display: inline-block;
+        }
+
+        /* --- HEART RATE --- */
+        .camera-viewport {
+            width: 200px;
+            height: 200px;
+            border-radius: 50%;
+            border: 4px solid var(--glass-border);
+            position: relative;
+            overflow: hidden;
+            margin: 20px auto;
+            box-shadow: 0 0 30px rgba(255, 42, 109, 0.1);
+        }
+
+        #cameraVideo {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            opacity: 0.6;
+            transform: scaleX(-1); /* Mirror */
+        }
+
+        .heart-icon {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 60px;
+            opacity: 0.8;
+            fill: var(--neon-red);
+            animation: pulse-idle 1.5s infinite;
+        }
+
+        @keyframes pulse-beat {
+            0% { transform: translate(-50%, -50%) scale(1); }
+            10% { transform: translate(-50%, -50%) scale(1.3); }
+            20% { transform: translate(-50%, -50%) scale(1); }
+            100% { transform: translate(-50%, -50%) scale(1); }
+        }
+
+        @keyframes pulse-idle {
+            0% { opacity: 0.5; }
+            50% { opacity: 0.9; }
+            100% { opacity: 0.5; }
+        }
+
+        .bpm-display {
+            font-size: 5rem;
+            font-weight: 800;
+            color: var(--neon-red);
+            text-align: center;
+            text-shadow: 0 0 20px rgba(255, 42, 109, 0.4);
+            margin: 10px 0;
+        }
+
+        .instruction-box {
+            text-align: center;
+            font-size: 13px;
+            color: var(--text-muted);
+            margin-top: 15px;
+            line-height: 1.5;
+        }
+
+        /* --- CALM MODE --- */
+        .breath-circle {
+            width: 150px;
+            height: 150px;
+            border-radius: 50%;
+            background: radial-gradient(circle, var(--neon-purple) 0%, rgba(0,0,0,0) 70%);
+            margin: 40px auto;
+            position: relative;
+            box-shadow: 0 0 40px var(--neon-purple);
+        }
+
+        .breath-text {
+            font-size: 24px;
+            margin-top: 30px;
+            color: var(--neon-purple);
+            text-transform: uppercase;
+            letter-spacing: 4px;
+        }
+
+        /* --- BUTTONS --- */
+        .btn-action {
+            background: linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.05));
+            border: 1px solid rgba(255,255,255,0.2);
+            color: white;
+            padding: 15px 40px;
+            border-radius: 30px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            margin-top: 20px;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .btn-action:active {
+            transform: scale(0.95);
+            background: rgba(255,255,255,0.2);
+        }
+
+        .btn-primary {
+            background: var(--neon-blue);
+            color: black;
+            box-shadow: 0 0 15px rgba(0, 243, 255, 0.4);
+            border: none;
+        }
+
+        /* --- HISTORY --- */
+        .history-item {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px;
+            margin-bottom: 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+
+        .history-date { font-size: 12px; color: var(--text-muted); }
+        .history-val { font-size: 16px; font-weight: bold; }
+
+        .disclaimer {
+            font-size: 10px;
+            color: #444;
+            text-align: center;
+            margin-top: auto;
+            padding: 10px;
+        }
+
+        /* --- CANVAS HIDDEN PROCESSING --- */
+        #procCanvas { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="app-container">
+        
+        <div id="view-stress" class="view-section active">
+            <h2 class="neon-text">NEURO<span class="text-blue">SYNC</span></h2>
+            
+            <div class="gauge-container">
+                <svg class="gauge-circle" viewBox="0 0 220 220">
+                    <circle cx="110" cy="110" r="100" class="circle-bg"></circle>
+                    <circle cx="110" cy="110" r="100" class="circle-progress" id="stress-circle"></circle>
+                </svg>
+                <div class="gauge-center">
+                    <div class="stress-value" id="stress-score">--</div>
+                    <div class="stress-label">Stability</div>
+                </div>
+            </div>
+
+            <div class="status-pill" id="stress-status">Waiting for motion...</div>
+            
+            <canvas id="waveCanvas"></canvas>
+            
+            <p style="font-size: 12px; color: #666; margin-top: 15px; text-align: center;">
+                Hold phone steady in one hand.<br>Analyze micro-tremors & stability.
+            </p>
+
+            <button class="btn-action" onclick="app.toggleStressTest()" id="stress-btn">Start Analysis</button>
+        </div>
+
+        <div id="view-heart" class="view-section">
+            <h2 class="neon-text">PULSE<span class="text-red">SCAN</span></h2>
+            
+            <div class="camera-viewport glass-panel" id="camera-ring">
+                <video id="cameraVideo" playsinline muted></video>
+                <svg class="heart-icon" viewBox="0 0 32 32" id="heart-anim">
+                    <path d="M16 29s-14-8.5-14-17a7.5 7.5 0 0 1 12.5-5l1.5 1.5 1.5-1.5a7.5 7.5 0 0 1 12.5 5c0 8.5-14 17-14 17z"/>
+                </svg>
+            </div>
+
+            <div class="bpm-display" id="bpm-val">--</div>
+            <div class="status-pill" id="bpm-status">Ready</div>
+
+            <canvas id="procCanvas" width="100" height="100"></canvas>
+            
+            <div class="instruction-box">
+                Place fingertip GENTLY over the BACK CAMERA & FLASH.<br>
+                Don't press too hard.
+            </div>
+
+            <button class="btn-action btn-primary" onclick="app.toggleHeartMonitor()" id="heart-btn">Activate Sensor</button>
+        </div>
+
+        <div id="view-calm" class="view-section">
+            <h2 class="neon-text">DEEP<span style="color:var(--neon-purple)">MIND</span></h2>
+            
+            <div style="flex:1; display:flex; flex-direction:column; justify-content:center; align-items:center;">
+                <div class="breath-circle" id="breath-orb"></div>
+                <div class="breath-text" id="breath-label">INHALE</div>
+            </div>
+
+            <button class="btn-action" onclick="app.toggleCalmSession()" id="calm-btn">Start Session</button>
+        </div>
+
+        <div id="view-history" class="view-section">
+            <h2 class="neon-text">DATA<span class="text-green">LOG</span></h2>
+            <div class="glass-panel" style="width: 100%; height: 70%; overflow-y: auto; padding: 10px;" id="history-list">
+                <div style="text-align:center; padding:20px; color:#555;">No Data Recorded</div>
+            </div>
+            <button class="btn-action" onclick="app.clearHistory()" style="font-size:12px; padding: 10px 20px;">Clear Data</button>
+        </div>
+
+        <div class="disclaimer">
+            Experimental UI. Results are estimated via sensor simulation.<br>
+            Not a medical device.
+        </div>
+
+    </div>
+
+    <nav class="nav-bar glass-panel">
+        <div class="nav-item active" onclick="app.navigate('stress')">
+            <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+            <span>Stress</span>
+        </div>
+        <div class="nav-item" onclick="app.navigate('heart')">
+            <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+            <span>Pulse</span>
+        </div>
+        <div class="nav-item" onclick="app.navigate('calm')">
+            <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
+            <span>Calm</span>
+        </div>
+        <div class="nav-item" onclick="app.navigate('history')">
+            <svg viewBox="0 0 24 24"><path d="M13 3c-4.97 0-9 4.03-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42C8.27 19.99 10.51 21 13 21c4.97 0 9-4.03 9-9s-4.03-9-9-9zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>
+            <span>Logs</span>
+        </div>
+    </nav>
+
+    <script>
+        // --- 1. CORE APP CONTROLLER ---
+        class App {
+            constructor() {
+                this.views = {
+                    stress: document.getElementById('view-stress'),
+                    heart: document.getElementById('view-heart'),
+                    calm: document.getElementById('view-calm'),
+                    history: document.getElementById('view-history')
+                };
+                this.navItems = document.querySelectorAll('.nav-item');
+                this.currentView = 'stress';
+                this.storageKey = 'biosync_history';
+                this.renderHistory();
+            }
+
+            navigate(viewName) {
+                // UI Switch
+                Object.values(this.views).forEach(el => el.classList.remove('active'));
+                this.views[viewName].classList.add('active');
+                
+                this.navItems.forEach((el, index) => {
+                    const names = ['stress', 'heart', 'calm', 'history'];
+                    if(names[index] === viewName) el.classList.add('active');
+                    else el.classList.remove('active');
+                });
+
+                this.currentView = viewName;
+                
+                // Cleanup background processes
+                if (viewName !== 'stress') stressMonitor.stop();
+                if (viewName !== 'heart') heartMonitor.stop();
+                if (viewName !== 'calm') calmGuide.stop();
+                if (viewName === 'history') this.renderHistory();
+            }
+
+            saveSession(type, value) {
+                const history = JSON.parse(localStorage.getItem(this.storageKey) || '[]');
+                const entry = {
+                    date: new Date().toLocaleString(),
+                    type: type,
+                    value: value
+                };
+                history.unshift(entry);
+                if (history.length > 20) history.pop(); // Keep last 20
+                localStorage.setItem(this.storageKey, JSON.stringify(history));
+            }
+
+            renderHistory() {
+                const list = document.getElementById('history-list');
+                const history = JSON.parse(localStorage.getItem(this.storageKey) || '[]');
+                
+                if(history.length === 0) {
+                    list.innerHTML = '<div style="text-align:center; padding:20px; color:#555;">No Data Recorded</div>';
+                    return;
+                }
+
+                list.innerHTML = history.map(item => `
+                    <div class="history-item">
+                        <span class="history-date">${item.date}</span>
+                        <span class="history-val text-${item.type === 'HEART' ? 'red' : (item.type === 'CALM' ? 'blue' : 'green')}">${item.value}</span>
+                    </div>
+                `).join('');
+            }
+
+            clearHistory() {
+                localStorage.removeItem(this.storageKey);
+                this.renderHistory();
+            }
+
+            // Bridge to modules
+            toggleStressTest() { stressMonitor.toggle(); }
+            toggleHeartMonitor() { heartMonitor.toggle(); }
+            toggleCalmSession() { calmGuide.toggle(); }
+        }
+
+        // --- 2. STRESS MONITOR (ACCELEROMETER) ---
+        class StressMonitor {
+            constructor() {
+                this.active = false;
+                this.btn = document.getElementById('stress-btn');
+                this.scoreDisplay = document.getElementById('stress-score');
+                this.statusDisplay = document.getElementById('stress-status');
+                this.circle = document.getElementById('stress-circle');
+                
+                // Canvas
+                this.canvas = document.getElementById('waveCanvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.width = this.canvas.width = this.canvas.offsetWidth;
+                this.height = this.canvas.height = this.canvas.offsetHeight;
+                
+                this.dataPoints = new Array(100).fill(this.height / 2);
+                this.motionScore = 0;
+                this.maxScore = 0;
+            }
+
+            toggle() {
+                if (this.active) {
+                    this.stop();
+                } else {
+                    this.start();
+                }
+            }
+
+            start() {
+                if (typeof DeviceMotionEvent.requestPermission === 'function') {
+                    DeviceMotionEvent.requestPermission()
+                        .then(response => {
+                            if (response == 'granted') this.initSensors();
+                        })
+                        .catch(console.error);
+                } else {
+                    this.initSensors();
+                }
+            }
+
+            initSensors() {
+                this.active = true;
+                this.btn.innerText = "Stop Analysis";
+                this.btn.classList.add('glow-red');
+                this.statusDisplay.innerText = "Analyzing Micro-movements...";
+                this.motionScore = 0;
+                
+                window.addEventListener('devicemotion', this.handleMotion.bind(this));
+                this.loop();
+            }
+
+            handleMotion(event) {
+                if (!this.active) return;
+                const acc = event.acceleration;
+                if(!acc) return;
+
+                // Calculate magnitude vector
+                const mag = Math.sqrt(acc.x*acc.x + acc.y*acc.y + acc.z*acc.z);
+                
+                // visual scale
+                let y = (this.height / 2) - (mag * 20); 
+                // clamp
+                if (y < 0) y = 0; if (y > this.height) y = this.height;
+                
+                this.dataPoints.push(y);
+                this.dataPoints.shift();
+
+                // Calc Stability Score (Inverse of variance)
+                this.motionScore = Math.min(100, Math.max(0, this.motionScore + (mag * 2) - 0.5));
+            }
+
+            loop() {
+                if (!this.active) return;
+                
+                // Draw Wave
+                this.ctx.clearRect(0, 0, this.width, this.height);
+                this.ctx.beginPath();
+                this.ctx.moveTo(0, this.dataPoints[0]);
+                this.ctx.strokeStyle = this.motionScore > 50 ? '#ff2a6d' : '#00f3ff';
+                this.ctx.lineWidth = 2;
+                
+                for (let i = 1; i < this.dataPoints.length; i++) {
+                    // Smooth curve
+                    const xc = (i * (this.width / 100) + (i - 1) * (this.width / 100)) / 2;
+                    const yc = (this.dataPoints[i] + this.dataPoints[i - 1]) / 2;
+                    this.ctx.quadraticCurveTo((i-1)*(this.width/100), this.dataPoints[i-1], xc, yc);
+                }
+                this.ctx.stroke();
+
+                // Update UI Gauge
+                // 0 motion = 100 stability. 
+                let stability = Math.max(0, 100 - Math.floor(this.motionScore));
+                this.scoreDisplay.innerText = stability;
+                
+                // Circle offset (630 is circumference)
+                let offset = 630 - (630 * (stability / 100));
+                this.circle.style.strokeDashoffset = offset;
+                this.circle.style.stroke = stability > 70 ? 'var(--neon-blue)' : (stability > 40 ? 'var(--neon-green)' : 'var(--neon-red)');
+
+                if(stability > 80) this.statusDisplay.innerText = "State: CALM";
+                else if (stability > 40) this.statusDisplay.innerText = "State: MILD ACTIVITY";
+                else this.statusDisplay.innerText = "State: HIGH STRESS / MOTION";
+
+                requestAnimationFrame(this.loop.bind(this));
+            }
+
+            stop() {
+                this.active = false;
+                window.removeEventListener('devicemotion', this.handleMotion);
+                this.btn.innerText = "Start Analysis";
+                this.btn.classList.remove('glow-red');
+                
+                // Save if meaningful
+                if(this.scoreDisplay.innerText !== '--') {
+                    app.saveSession('STRESS', `Stability: ${this.scoreDisplay.innerText}%`);
+                }
+            }
+        }
+
+        // --- 3. HEART RATE MONITOR (CAMERA PPG) ---
+        class HeartMonitor {
+            constructor() {
+                this.active = false;
+                this.video = document.getElementById('cameraVideo');
+                this.canvas = document.getElementById('procCanvas');
+                this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+                this.btn = document.getElementById('heart-btn');
+                this.bpmDisplay = document.getElementById('bpm-val');
+                this.statusDisplay = document.getElementById('bpm-status');
+                this.heartIcon = document.getElementById('heart-anim');
+                
+                this.buffer = [];
+                this.lastBeat = 0;
+            }
+
+            toggle() {
+                if (this.active) this.stop();
+                else this.start();
+            }
+
+            async start() {
+                try {
+                    const constraints = { 
+                        video: { 
+                            facingMode: 'environment',
+                            width: { ideal: 100 }, // Low res is fine for brightness analysis
+                            height: { ideal: 100 }
+                        } 
+                    };
+                    
+                    this.stream = await navigator.mediaDevices.getUserMedia(constraints);
+                    this.video.srcObject = this.stream;
+                    this.video.play();
+                    
+                    // Attempt to turn on Flashlight
+                    const track = this.stream.getVideoTracks()[0];
+                    try {
+                        await track.applyConstraints({ advanced: [{ torch: true }] });
+                    } catch(e) {
+                        this.statusDisplay.innerText = "Flashlight unavailable. Use bright light.";
+                    }
+
+                    this.active = true;
+                    this.btn.innerText = "Stop Scanning";
+                    this.statusDisplay.innerText = "Detecting pulse...";
+                    this.buffer = [];
+                    this.processFrame();
+
+                } catch (err) {
+                    alert("Camera access denied or unavailable.");
+                    console.error(err);
+                }
+            }
+
+            processFrame() {
+                if (!this.active) return;
+
+                // Draw frame to canvas
+                this.ctx.drawImage(this.video, 0, 0, 100, 100);
+                
+                // Analyze center pixel redness/brightness
+                const frame = this.ctx.getImageData(45, 45, 10, 10); // 10x10 center
+                let totalR = 0;
+                const l = frame.data.length;
+                
+                for (let i = 0; i < l; i += 4) {
+                    totalR += frame.data[i]; // Red channel
+                }
+                const avgR = totalR / (l / 4);
+
+                // PPG Logic: Add to buffer
+                if (this.buffer.length > 30) this.buffer.shift();
+                this.buffer.push(avgR);
+
+                // Simple Peak Detection
+                // Calculate local average
+                const localAvg = this.buffer.reduce((a,b)=>a+b,0) / this.buffer.length;
+                
+                // If current Red is significantly higher than average (blood flow surge)
+                // Note: Inverted logic often applies (more blood = darker), but with flash, reflection varies.
+                // We look for rhythmic delta.
+                
+                const now = Date.now();
+                const threshold = localAvg * 1.005; // Sensitivity
+
+                if (avgR > threshold && (now - this.lastBeat > 400)) { // Max 150 BPM limit (400ms)
+                    this.beatDetected(now);
+                } else if (avgR < 50) {
+                    this.statusDisplay.innerText = "Cover Camera Fully";
+                }
+
+                requestAnimationFrame(this.processFrame.bind(this));
+            }
+
+            beatDetected(time) {
+                // Calc BPM
+                if (this.lastBeat !== 0) {
+                    const delta = time - this.lastBeat;
+                    const bpm = Math.round(60000 / delta);
+                    
+                    if (bpm > 40 && bpm < 160) {
+                        this.bpmDisplay.innerText = bpm;
+                        this.statusDisplay.innerText = "Pulse Detected";
+                        
+                        // Visual pulse
+                        this.heartIcon.style.animation = 'none';
+                        void this.heartIcon.offsetWidth; // trigger reflow
+                        this.heartIcon.style.animation = 'pulse-beat 0.4s linear';
+                    }
+                }
+                this.lastBeat = time;
+            }
+
+            stop() {
+                this.active = false;
+                if(this.stream) {
+                    this.stream.getTracks().forEach(track => track.stop());
+                }
+                this.btn.innerText = "Activate Sensor";
+                this.statusDisplay.innerText = "Ready";
+                
+                if(this.bpmDisplay.innerText !== '--') {
+                    app.saveSession('HEART', `${this.bpmDisplay.innerText} BPM`);
+                }
+                this.bpmDisplay.innerText = '--';
+            }
+        }
+
+        // --- 4. CALM GUIDE ---
+        class CalmGuide {
+            constructor() {
+                this.active = false;
+                this.orb = document.getElementById('breath-orb');
+                this.text = document.getElementById('breath-label');
+                this.btn = document.getElementById('calm-btn');
+                this.timer = null;
+                this.phase = 'inhale'; // inhale, hold, exhale
+            }
+
+            toggle() {
+                if(this.active) this.stop();
+                else this.start();
+            }
+
+            start() {
+                this.active = true;
+                this.btn.innerText = "End Session";
+                this.runCycle();
+            }
+
+            runCycle() {
+                if(!this.active) return;
+                
+                // INHALE (4s)
+                this.phase = 'inhale';
+                this.text.innerText = "INHALE";
+                this.orb.style.transition = "all 4s cubic-bezier(0.4, 0, 0.2, 1)";
+                this.orb.style.transform = "scale(1.8)";
+                this.orb.style.opacity = "1";
+                if(navigator.vibrate) navigator.vibrate(50); // Tick
+
+                setTimeout(() => {
+                    if(!this.active) return;
+                    // HOLD (2s)
+                    this.text.innerText = "HOLD";
+                    if(navigator.vibrate) navigator.vibrate([20, 30, 20]);
+                    
+                    setTimeout(() => {
+                        if(!this.active) return;
+                        // EXHALE (4s)
+                        this.text.innerText = "EXHALE";
+                        this.orb.style.transition = "all 4s cubic-bezier(0.4, 0, 0.2, 1)";
+                        this.orb.style.transform = "scale(1)";
+                        this.orb.style.opacity = "0.7";
+                        if(navigator.vibrate) navigator.vibrate(50);
+
+                        setTimeout(() => {
+                            this.runCycle(); // Loop
+                        }, 4000);
+
+                    }, 2000);
+                }, 4000);
+            }
+
+            stop() {
+                this.active = false;
+                this.btn.innerText = "Start Session";
+                this.orb.style.transform = "scale(1)";
+                this.text.innerText = "READY";
+                
+                app.saveSession('CALM', 'Breathing Session');
+            }
+        }
+
+        // --- INIT ---
+        const app = new App();
+        const stressMonitor = new StressMonitor();
+        const heartMonitor = new HeartMonitor();
+        const calmGuide = new CalmGuide();
+
+        // Handle Visibility Change to stop sensors if app minimized
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                if(stressMonitor.active) stressMonitor.stop();
+                if(heartMonitor.active) heartMonitor.stop();
+                if(calmGuide.active) calmGuide.stop();
+            }
+        });
+
+    </script>
+</body>
+</html>
